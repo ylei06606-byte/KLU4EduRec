@@ -65,6 +65,7 @@ Dataset statistics are as follows：
 
 ## Train and Test
 ### Step 1: Unzip Data
+Please download the processed dataset from Google Drive (https://drive.google.com/file/d/1XP62s2c9L3MFlDfmCmUqG9ymP7Yd3w9X/view?usp=sharing). After downloading, unzip the file in the project root directory:
 ```
 unzip data.zip
 ```
