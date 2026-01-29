@@ -74,6 +74,7 @@ unzip data.zip
 If you would like to reproduce the semantic extraction pipeline from scratch, follow the steps below.
 **Step 2.1**: Resource knowledge summarization
 ```
+cd llm_response&emb
 python get_resource_summary.py
 python get_text_emb_by_qwen3.py
 ```
