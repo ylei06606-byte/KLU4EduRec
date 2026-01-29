@@ -8,6 +8,9 @@ The code is implemented and tested with the following environment:
 * pandas=1.5.3
 * tqdm=4.67.1
 * transformers=4.44.0
+* torch=2.4.0+cu121
+* torch_scatter=2.1.2+pt24cu121
+* torch_sparse=0.6.18+pt24cu121
 
 ## Code Structure
 ```
