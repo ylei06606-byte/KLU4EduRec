@@ -72,6 +72,7 @@ unzip data.zip
 
 ### Step 2 (Optional): LLM-based Semantic Extraction
 If you would like to reproduce the semantic extraction pipeline from scratch, follow the steps below.
+
 **Step 2.1**: Resource knowledge summarization
 ```
 cd llm_response&emb
