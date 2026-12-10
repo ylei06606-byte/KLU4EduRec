@@ -4,7 +4,42 @@ import argparse
 import numpy as np
 import json
 
-def semantic_aware_motivation_segments(dataset, mode='train', percent='75%', threshold=None):
+def scan_semantic_drift(seq, embeddings, alpha, omega, method, threshold=None):
+    """Yield each resource's drift and whether it starts a new segment."""
+    if len(seq) < 2:
+        return
+
+    smoothed = 0.0
+    queue = []
+    stage_sum = embeddings[seq[0][0]].copy() if method == 'stage_center' else None
+    for t in range(1, len(seq)):
+        current = embeddings[seq[t][0]]
+        reference = embeddings[seq[t - 1][0]]
+        if stage_sum is not None:
+            center_norm = np.linalg.norm(stage_sum)
+            if center_norm > 1e-12:
+                reference = stage_sum / center_norm
+
+        delta = 1 - np.dot(current, reference)
+        smoothed = (1 - alpha) * smoothed + alpha * delta
+        queue.append(smoothed)
+        if len(queue) > omega:
+            queue.pop(0)
+        drift = sum(queue)
+        starts_segment = threshold is not None and drift > threshold
+        if starts_segment:
+            smoothed = 0.0
+            queue = []
+        if stage_sum is not None:
+            if starts_segment:
+                stage_sum = current.copy()
+            else:
+                stage_sum += current
+
+        yield t, delta, drift, starts_segment
+
+
+def semantic_aware_motivation_segments(dataset, mode='train', percent='75%', threshold=None, method='adjacent'):
     embed_file = f'../data/{dataset}/resource_summary_embeddings_qwen3.pt'
     seqinfo_file = f'../data/{dataset}/user_behavior_seq_info_{mode}.txt'
     segment_file = f'../data/{dataset}/user_behavior_seq_info_{mode}_segment_{percent}.json'
@@ -22,22 +57,13 @@ def semantic_aware_motivation_segments(dataset, mode='train', percent='75%', thr
     embeddings = embeddings / np.linalg.norm(embeddings, axis=1, keepdims=True)
     print(f'Loaded embeddings shape: {embeddings.shape}')
 
-    if mode=='train' or threshold is None:
+    if threshold is None:
         all_deltas, all_Deltas = [], []
-        for user_id, seq in tqdm(user_seqinfo.items(), desc='Calculating semantic deltas'):
-            smoothed_deltas = 0.0
-            queue = []
-            for t in range(1, len(seq)):
-                e_cur = embeddings[seq[t][0]]
-                e_prev = embeddings[seq[t - 1][0]]
-                delta = 1 - np.dot(e_cur, e_prev)
-                smoothed_deltas = (1 - alpha) * smoothed_deltas + alpha * delta
-                queue.append(smoothed_deltas)
-                if len(queue) > omega:
-                    queue.pop(0)
-                Delta_t = sum(queue)
+        # Estimate a threshold from an uninterrupted scan, as in the adjacent baseline.
+        for seq in tqdm(user_seqinfo.values(), desc='Calculating semantic deltas'):
+            for _, delta, drift, _ in scan_semantic_drift(seq, embeddings, alpha, omega, method):
                 all_deltas.append(delta)
-                all_Deltas.append(Delta_t)
+                all_Deltas.append(drift)
                 
         all_deltas = np.array(all_deltas)
         delta_stats = {
@@ -87,23 +113,11 @@ def semantic_aware_motivation_segments(dataset, mode='train', percent='75%', thr
         seg_id = 0 if mode=='train' else user_max_seg_id[uid] + 1
         segments[seg_id] = [seq[0]]
 
-        smoothed = 0.0
-        queue = []
-        for t in range(1, len(seq)):
-            e_cur = embeddings[seq[t][0]]
-            e_prev = embeddings[seq[t - 1][0]]
-            delta = 1 - np.dot(e_cur, e_prev)
-            smoothed = (1 - alpha) * smoothed + alpha * delta
-            queue.append(smoothed)
-            if len(queue) > omega:
-                queue.pop(0)
-            Delta_t = sum(queue)
-            if Delta_t > threshold:
+        for t, _, _, starts_segment in scan_semantic_drift(seq, embeddings, alpha, omega, method, threshold):
+            if starts_segment:
                 segments[seg_id] = str(segments[seg_id])
                 seg_id += 1
                 segments[seg_id] = []
-                queue = []
-                smoothed = 0.0
             segments[seg_id].append(seq[t])
         segments[seg_id] = str(segments[seg_id])
         segment_results[uid] = segments
@@ -149,14 +163,13 @@ def get_pure_segments(dataset, mode='train', percent='75%'):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('-d', '--dataset', type=str, default='mooccubex', help='Dataset name')
-    parser.add_argument('--threshold', type=float, default=0.7, help='Similarity threshold')
+    parser.add_argument('--method', choices=['adjacent', 'stage_center'], default='adjacent',
+                        help='Reference for semantic distance: previous resource or current stage center')
+    parser.add_argument('--threshold', type=float, default=None,
+                        help='Override the percentile-based cumulative drift threshold')
     parser.add_argument('--percent', type=str, default='75%', help='Percentile for cumulative drift threshold')
     args = parser.parse_args()
 
-    threshold = {
-        'mooccubex': {'75%': 2.0230, '50%': 1.7314},
-        'mooccube': {'75%': 2.4187, '50%': 2.1086},
-    }
-
-    semantic_aware_motivation_segments(args.dataset, mode='train', percent=args.percent, threshold=None)
+    semantic_aware_motivation_segments(args.dataset, mode='train', percent=args.percent,
+                                       threshold=args.threshold, method=args.method)
     get_pure_segments(args.dataset, mode='train', percent=args.percent)
